@@ -163,6 +163,16 @@ const
   SSL_OP_NO_SSLv3 = $02000000;
   SSL_OP_NO_TLSv1 = $04000000;
   SSL_OP_ALL = $000FFFFF;
+
+  // SSL_CTX_ctrl commands and arguments (openssl/ssl.h, tls1.h)
+  SSL_CTRL_MODE = 33;
+  SSL_CTRL_CLEAR_MODE = 78;
+  SSL_CTRL_SET_MIN_PROTO_VERSION = 123;
+  SSL_CTRL_SET_MAX_PROTO_VERSION = 124;
+  SSL_MODE_AUTO_RETRY = $00000004;
+  TLS1_2_VERSION = $0303;
+  TLS1_3_VERSION = $0304;
+
   SSL_VERIFY_NONE = $00;
   SSL_VERIFY_PEER = $01;
 
@@ -696,6 +706,7 @@ var
   function SslGetVersion(ssl: PSSL):String;
   function SslGetPeerCertificate(ssl: PSSL):PX509;
   procedure SslCtxSetVerify(ctx: PSSL_CTX; mode: Integer; arg2: PFunction);
+  function SslCtxCtrl(ctx: PSSL_CTX; cmd: Integer; larg: PtrInt; parg: SslPtr): PtrInt;
   function SSLGetCurrentCipher(s: PSSL):SslPtr;
   function SSLCipherGetName(c: SslPtr): String;
   function SSLCipherGetBits(c: SslPtr; var alg_bits: Integer):Integer;
@@ -804,6 +815,7 @@ type
   TSslGetVersion = function(ssl: PSSL):PChar; cdecl;
   TSslGetPeerCertificate = function(ssl: PSSL):PX509; cdecl;
   TSslCtxSetVerify = procedure(ctx: PSSL_CTX; mode: Integer; arg2: SslPtr); cdecl;
+  TSslCtxCtrl = function(ctx: PSSL_CTX; cmd: Integer; larg: PtrInt; parg: SslPtr): PtrInt; cdecl;
   TSSLGetCurrentCipher = function(s: PSSL):SslPtr; cdecl;
   TSSLCipherGetName = function(c: Sslptr):PChar; cdecl;
   TSSLCipherGetBits = function(c: SslPtr; alg_bits: PInteger):Integer; cdecl;
@@ -902,6 +914,7 @@ var
   _SslGetVersion: TSslGetVersion = nil;
   _SslGetPeerCertificate: TSslGetPeerCertificate = nil;
   _SslCtxSetVerify: TSslCtxSetVerify = nil;
+  _SslCtxCtrl: TSslCtxCtrl = nil;
   _SSLGetCurrentCipher: TSSLGetCurrentCipher = nil;
   _SSLCipherGetName: TSSLCipherGetName = nil;
   _SSLCipherGetBits: TSSLCipherGetBits = nil;
@@ -1240,6 +1253,16 @@ procedure SslCtxSetVerify(ctx: PSSL_CTX; mode: Integer; arg2: PFunction);
 begin
   if InitSSLInterface and Assigned(_SslCtxSetVerify) then
     _SslCtxSetVerify(ctx, mode, @arg2);
+end;
+
+// SSL_CTX_ctrl: backs the SSL_CTX_set_mode / clear_mode / set_min_proto_version
+// macros of the OpenSSL headers. Returns -1 when the library lacks it.
+function SslCtxCtrl(ctx: PSSL_CTX; cmd: Integer; larg: PtrInt; parg: SslPtr): PtrInt;
+begin
+  if InitSSLInterface and Assigned(_SslCtxCtrl) then
+    Result := _SslCtxCtrl(ctx, cmd, larg, parg)
+  else
+    Result := -1;
 end;
 
 function SSLGetCurrentCipher(s: PSSL):SslPtr;
@@ -1785,6 +1808,7 @@ begin
           _SslGetPeerCertificate := GetProcAddr(SSLLibHandle, 'SSL_get1_peer_certificate');
         _SslGetVersion := GetProcAddr(SSLLibHandle, 'SSL_get_version');
         _SslCtxSetVerify := GetProcAddr(SSLLibHandle, 'SSL_CTX_set_verify');
+        _SslCtxCtrl := GetProcAddr(SSLLibHandle, 'SSL_CTX_ctrl');
         _SslGetCurrentCipher := GetProcAddr(SSLLibHandle, 'SSL_get_current_cipher');
         _SslCipherGetName := GetProcAddr(SSLLibHandle, 'SSL_CIPHER_get_name');
         _SslCipherGetBits := GetProcAddr(SSLLibHandle, 'SSL_CIPHER_get_bits');
@@ -1968,6 +1992,7 @@ begin
     _SslGetPeerCertificate := nil;
     _SslGetVersion := nil;
     _SslCtxSetVerify := nil;
+    _SslCtxCtrl := nil;
     _SslGetCurrentCipher := nil;
     _SslCipherGetName := nil;
     _SslCipherGetBits := nil;
