@@ -83,7 +83,7 @@ uses
 {$IFDEF CIL}
   System.IO,
 {$ENDIF}
-  SysUtils, Classes, SynaFpc, FileUtil;
+  SysUtils, Classes, SynaFpc;
 
 {$IFDEF VER100}
 type
@@ -965,8 +965,8 @@ var
   f: Text;
 begin
   AssignFile(f, DumpFile);
-  if FileExistsUTF8(DumpFile) { *Converted from FileExists*  } then
-    DeleteFileUTF8(DumpFile); { *Converted from DeleteFile*  }
+  if FileExists(DumpFile) then
+    DeleteFile(DumpFile);
   Rewrite(f);
   try
     Writeln(f, DumpStr(Buffer));
@@ -982,8 +982,8 @@ var
   f: Text;
 begin
   AssignFile(f, DumpFile);
-  if FileExistsUTF8(DumpFile) { *Converted from FileExists*  } then
-    DeleteFileUTF8(DumpFile); { *Converted from DeleteFile*  }
+  if FileExists(DumpFile) then
+    DeleteFile(DumpFile);
   Rewrite(f);
   try
     Writeln(f, DumpExStr(Buffer));
