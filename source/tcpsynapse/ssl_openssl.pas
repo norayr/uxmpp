@@ -416,6 +416,18 @@ begin
   end
   else
   begin
+{$IFNDEF CIL}
+    // OpenSSL >= 1.1.1 turns SSL_MODE_AUTO_RETRY on by default. Then a TLS 1.3
+    // record without application data (NewSessionTicket, sent right after the
+    // handshake) makes SSL_read block inside a "data is waiting" read, and the
+    // caller's send queue on the same thread stalls: login deadlocks.
+    // With it off, SSL_read returns WANT_READ and RecvBuffer stops instead.
+    SslCtxCtrl(Fctx, SSL_CTRL_CLEAR_MODE, SSL_MODE_AUTO_RETRY, nil);
+    // Version-flexible method: negotiate the newest version, never below 1.2.
+    // (Ignored by OpenSSL < 1.1.0, which does not know this control.)
+    if FSSLType = LT_all then
+      SslCtxCtrl(Fctx, SSL_CTRL_SET_MIN_PROTO_VERSION, TLS1_2_VERSION, nil);
+{$ENDIF}
     SslCtxSetCipherList(Fctx, FCiphers);
     if FVerifyCert then
       SslCtxSetVerify(FCtx, SSL_VERIFY_PEER, nil)
@@ -608,6 +620,16 @@ begin
     Result := SslRead(FSsl, Buffer , Len);
 {$ENDIF}
     err := SslGetError(FSsl, Result);
+    // A record without application data was consumed (see Init). If nothing
+    // else is waiting on the socket, report "0 bytes, no error" rather than
+    // blocking in the next SSL_read: the caller polls again later.
+    if (err = SSL_ERROR_WANT_READ) and (SslPending(FSsl) = 0)
+      and not FSocket.CanRead(0) then
+    begin
+      Result := 0;
+      err := 0;
+      Break;
+    end;
   until (err <> SSL_ERROR_WANT_READ) and (err <> SSL_ERROR_WANT_WRITE);
   if err = SSL_ERROR_ZERO_RETURN then
     Result := 0

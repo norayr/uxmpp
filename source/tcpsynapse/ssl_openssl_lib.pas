@@ -109,7 +109,8 @@ var
   { ADD NEW ONES WHEN THEY APPEAR!
     Always make .so/dylib first, then versions, in descending order!
     Add "." .before the version, first is always just "" }
-  DLLVersions: array[1..10] of string = ('', '.0.9.9'{futureproof :D}, '.0.9.8',
+  DLLVersions: array[1..13] of string = ('', '.3', '.1.1', '.1.0.0',
+                                        '.0.9.9'{futureproof :D}, '.0.9.8',
                                         '.0.9.7', '.0.9.6', '.0.9.5', '.0.9.4',
                                         '.0.9.3', '.0.9.2', '.0.9.1');
 {$ENDIF}                                        
@@ -162,6 +163,16 @@ const
   SSL_OP_NO_SSLv3 = $02000000;
   SSL_OP_NO_TLSv1 = $04000000;
   SSL_OP_ALL = $000FFFFF;
+
+  // SSL_CTX_ctrl commands and arguments (openssl/ssl.h, tls1.h)
+  SSL_CTRL_MODE = 33;
+  SSL_CTRL_CLEAR_MODE = 78;
+  SSL_CTRL_SET_MIN_PROTO_VERSION = 123;
+  SSL_CTRL_SET_MAX_PROTO_VERSION = 124;
+  SSL_MODE_AUTO_RETRY = $00000004;
+  TLS1_2_VERSION = $0303;
+  TLS1_3_VERSION = $0304;
+
   SSL_VERIFY_NONE = $00;
   SSL_VERIFY_PEER = $01;
 
@@ -695,6 +706,7 @@ var
   function SslGetVersion(ssl: PSSL):String;
   function SslGetPeerCertificate(ssl: PSSL):PX509;
   procedure SslCtxSetVerify(ctx: PSSL_CTX; mode: Integer; arg2: PFunction);
+  function SslCtxCtrl(ctx: PSSL_CTX; cmd: Integer; larg: PtrInt; parg: SslPtr): PtrInt;
   function SSLGetCurrentCipher(s: PSSL):SslPtr;
   function SSLCipherGetName(c: SslPtr): String;
   function SSLCipherGetBits(c: SslPtr; var alg_bits: Integer):Integer;
@@ -803,6 +815,7 @@ type
   TSslGetVersion = function(ssl: PSSL):PChar; cdecl;
   TSslGetPeerCertificate = function(ssl: PSSL):PX509; cdecl;
   TSslCtxSetVerify = procedure(ctx: PSSL_CTX; mode: Integer; arg2: SslPtr); cdecl;
+  TSslCtxCtrl = function(ctx: PSSL_CTX; cmd: Integer; larg: PtrInt; parg: SslPtr): PtrInt; cdecl;
   TSSLGetCurrentCipher = function(s: PSSL):SslPtr; cdecl;
   TSSLCipherGetName = function(c: Sslptr):PChar; cdecl;
   TSSLCipherGetBits = function(c: SslPtr; alg_bits: PInteger):Integer; cdecl;
@@ -901,6 +914,7 @@ var
   _SslGetVersion: TSslGetVersion = nil;
   _SslGetPeerCertificate: TSslGetPeerCertificate = nil;
   _SslCtxSetVerify: TSslCtxSetVerify = nil;
+  _SslCtxCtrl: TSslCtxCtrl = nil;
   _SSLGetCurrentCipher: TSSLGetCurrentCipher = nil;
   _SSLCipherGetName: TSSLCipherGetName = nil;
   _SSLCipherGetBits: TSSLCipherGetBits = nil;
@@ -1239,6 +1253,16 @@ procedure SslCtxSetVerify(ctx: PSSL_CTX; mode: Integer; arg2: PFunction);
 begin
   if InitSSLInterface and Assigned(_SslCtxSetVerify) then
     _SslCtxSetVerify(ctx, mode, @arg2);
+end;
+
+// SSL_CTX_ctrl: backs the SSL_CTX_set_mode / clear_mode / set_min_proto_version
+// macros of the OpenSSL headers. Returns -1 when the library lacks it.
+function SslCtxCtrl(ctx: PSSL_CTX; cmd: Integer; larg: PtrInt; parg: SslPtr): PtrInt;
+begin
+  if InitSSLInterface and Assigned(_SslCtxCtrl) then
+    Result := _SslCtxCtrl(ctx, cmd, larg, parg)
+  else
+    Result := -1;
 end;
 
 function SSLGetCurrentCipher(s: PSSL):SslPtr;
@@ -1753,6 +1777,9 @@ begin
         _SslMethodV3 := GetProcAddr(SSLLibHandle, 'SSLv3_method');
         _SslMethodTLSV1 := GetProcAddr(SSLLibHandle, 'TLSv1_method');
         _SslMethodV23 := GetProcAddr(SSLLibHandle, 'SSLv23_method');
+        // OpenSSL >= 1.1 only exports the version-flexible method as TLS_method
+        if not Assigned(_SslMethodV23) then
+          _SslMethodV23 := GetProcAddr(SSLLibHandle, 'TLS_method');
         _SslCtxUsePrivateKey := GetProcAddr(SSLLibHandle, 'SSL_CTX_use_PrivateKey');
         _SslCtxUsePrivateKeyASN1 := GetProcAddr(SSLLibHandle, 'SSL_CTX_use_PrivateKey_ASN1');
         //use SSL_CTX_use_RSAPrivateKey_file instead SSL_CTX_use_PrivateKey_file,
@@ -1776,8 +1803,12 @@ begin
         _SslWrite := GetProcAddr(SSLLibHandle, 'SSL_write');
         _SslPending := GetProcAddr(SSLLibHandle, 'SSL_pending');
         _SslGetPeerCertificate := GetProcAddr(SSLLibHandle, 'SSL_get_peer_certificate');
+        // OpenSSL 3 renamed it (same semantics: the caller owns a reference)
+        if not Assigned(_SslGetPeerCertificate) then
+          _SslGetPeerCertificate := GetProcAddr(SSLLibHandle, 'SSL_get1_peer_certificate');
         _SslGetVersion := GetProcAddr(SSLLibHandle, 'SSL_get_version');
         _SslCtxSetVerify := GetProcAddr(SSLLibHandle, 'SSL_CTX_set_verify');
+        _SslCtxCtrl := GetProcAddr(SSLLibHandle, 'SSL_CTX_ctrl');
         _SslGetCurrentCipher := GetProcAddr(SSLLibHandle, 'SSL_get_current_cipher');
         _SslCipherGetName := GetProcAddr(SSLLibHandle, 'SSL_CIPHER_get_name');
         _SslCipherGetBits := GetProcAddr(SSLLibHandle, 'SSL_CIPHER_get_bits');
@@ -1961,6 +1992,7 @@ begin
     _SslGetPeerCertificate := nil;
     _SslGetVersion := nil;
     _SslCtxSetVerify := nil;
+    _SslCtxCtrl := nil;
     _SslGetCurrentCipher := nil;
     _SslCipherGetName := nil;
     _SslCipherGetBits := nil;

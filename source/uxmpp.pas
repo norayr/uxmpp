@@ -119,6 +119,7 @@ type
     procedure SendMD5Response(tag:TXMLTag);
     procedure SendCramMD5Auth;
     procedure SendCramMD5Response(tag:TXMLTag);
+    function  SASLUser:string;
     procedure SendPLAINAuth;
 
     // hmm.... a "command callback" or "signal listener"... what d'u think ?
@@ -691,7 +692,7 @@ begin
   c := tag.Data;
   if c<>'' then begin
     s := '<response xmlns="'+XMLNS_SASL+'">';
-    resp := SASLDigestMD5(c,FUser,FPass,FCurServer);
+    resp := SASLDigestMD5(c,SASLUser,FPass,FCurServer);
     s := s + resp+'</response>';
     FMD5Step := 1;
     SendCommand(s);
@@ -712,7 +713,7 @@ begin
   c := tag.Data;
   if c<>'' then begin
     s := '<response xmlns="'+XMLNS_SASL+'">';
-    resp := SASLCramMD5(c,FUser,FPass);
+    resp := SASLCramMD5(c,SASLUser,FPass);
     s := s + resp+'</response>';
     FCramMD5Step := 1;
     SendCommand(s);
@@ -720,11 +721,18 @@ begin
     DoError('SASL/CRAM-MD5 authentication failed!');
 end;
 
+// RFC 6120 §6.3.8: for XMPP the SASL authentication identity is the
+// localpart only ("alice"), not the bare JID ("alice@example.org").
+function TXmpp.SASLUser: string;
+begin
+  Result := SeparateLeft(FUser, '@');
+end;
+
 procedure TXmpp.SendPLAINAuth;
 var
   s,buf:string;
 begin
-  buf := SASLPlain(FUser,FPass);
+  buf := SASLPlain(SASLUser,FPass);
   // googletalk
   // <auth xmlns='urn:ietf:params:xml:ns:xmpp-sasl' mechanism='PLAIN'
   // xmlns:ga='http://www.google.com/talk/protocol/auth' ga:client-uses-full-bind-result='true'>bla..bla..</auth>
